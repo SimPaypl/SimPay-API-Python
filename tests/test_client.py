@@ -4,6 +4,7 @@ import pytest
 import requests
 
 from simpay import Client, ClientException
+from simpay.baseModel import RequestMethod
 from simpay.directbilling.models import DCB_Amount_Type, DCB_Service_Status, DCB_Transaction_Returns, DCB_Transaction_Status
 
 
@@ -21,8 +22,8 @@ class FakeHttp:
         self.responses = list(responses)
         self.calls = []
 
-    def __call__(self, method, url, params=None, json=None, headers=None):
-        self.calls.append({'method': method, 'url': url, 'params': params, 'json': json})
+    def __call__(self, method, url, params=None, json=None, headers=None, timeout=None):
+        self.calls.append({'method': method, 'url': url, 'params': params, 'json': json, 'timeout': timeout})
         return self.responses.pop(0)
 
 
@@ -268,19 +269,43 @@ def sms_xml_request(sign):
 
 
 def test_sms_xml_accepts_a_correctly_signed_request():
-    client = Client('test-key', None)
+    # ipn signs with the SMS service key, not the account API key.
+    client = Client('account-key', None)
     # sha256('1' + 'TEXT' + '48500' + '7055' + '2026-01-01' + 'test-key')
     sign = '13ce9728f3a2f5efc06d947a9967e442db068a927b759c7f140e44f54d58bcac'
 
-    assert client.SMS_XML.check_parameters(sms_xml_request(sign)) is True
+    assert client.SMS_XML.check_parameters(sms_xml_request(sign), 'test-key') is True
+    assert client.SMS_XML.check_parameters(sms_xml_request(sign), 'account-key') is False
 
 
 def test_sms_xml_rejects_a_tampered_request():
-    client = Client('test-key', None)
+    client = Client('account-key', None)
     request = sms_xml_request('13ce9728f3a2f5efc06d947a9967e442db068a927b759c7f140e44f54d58bcac')
     request['send_number'] = '92555'
 
-    assert client.SMS_XML.check_parameters(request) is False
+    assert client.SMS_XML.check_parameters(request, 'test-key') is False
+
+
+def test_sms_xml_response_has_the_text_inside_sms_text():
+    # ipn reads the reply with simplexml as $xml['sms-text'].
+    import xml.etree.ElementTree as ET
+    client = Client('account-key', None)
+    code = client.SMS_XML.generate_code()
+
+    root = ET.fromstring(client.SMS_XML.generate_xml('Twoj kod: ' + code).encode())
+
+    assert root.tag == 'sms-response'
+    assert root.findtext('sms-text') == 'Twoj kod: ' + code
+    assert len(code) == 6 and code.isalnum()
+
+
+def test_requests_use_the_configured_timeout():
+    client, fake = client_with(make_response(200, {'success': True, 'data': []}))
+    client.timeout = 7
+
+    client.request(RequestMethod.GET, 'sms')
+
+    assert fake.calls[0]['timeout'] == 7
 
 
 def test_get_services_paginate_parses_list_items_with_every_status():

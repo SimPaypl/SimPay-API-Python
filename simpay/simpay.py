@@ -90,7 +90,8 @@ class Client(object):
         :rtype dict
         """
         response = self._http_client.request(
-            method.value, self._base_endpoint + uri, params=options, json=fields, headers=headers)
+            method.value, self._base_endpoint + uri, params=options, json=fields, headers=headers,
+            timeout=self.timeout)
         if len(response.content) == 0:
             raise ClientException(response.status_code)
         if not response.ok:
